@@ -145,6 +145,12 @@ final class EscaperTest extends TestCase
             "\n" => ["\n", '&#x0A;'],
             "\t" => ["\t", '&#x09;'],
             "\0" => ["\0", '&#xFFFD;'], // should use Unicode replacement char
+            /* DEL and the C1 control characters are undefined in HTML as well */
+            "\x7F"     => ["\x7F", '&#xFFFD;'],
+            "\xC2\x80" => ["\xC2\x80", '&#xFFFD;'],
+            "\xC2\x92" => ["\xC2\x92", '&#xFFFD;'],
+            "\xC2\x9F" => ["\xC2\x9F", '&#xFFFD;'],
+            "\xC2\xA0" => ["\xC2\xA0", '&#xA0;'],
             /* Encode chars as named entities where possible */
             '<' => ['<', '&lt;'],
             '>' => ['>', '&gt;'],

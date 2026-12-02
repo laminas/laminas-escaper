@@ -241,22 +241,10 @@ class Escaper implements EscaperInterface
     protected function htmlAttrMatcher($matches)
     {
         $chr = $matches[0];
-        $ord = ord($chr[0]);
 
         /**
-         * The following replaces characters undefined in HTML with the
-         * hex entity for the Unicode replacement character.
-         */
-        if (
-            ($ord <= 0x1f && $chr !== "\t" && $chr !== "\n" && $chr !== "\r")
-            || ($ord >= 0x7f && $ord <= 0x9f)
-        ) {
-            return '&#xFFFD;';
-        }
-
-        /**
-         * Check if the current character to escape has a name entity we should
-         * replace it with while grabbing the integer value of the character.
+         * Grab the integer value of the character. The first byte alone is not
+         * enough: U+0080 to U+009F are two bytes long in UTF-8.
          */
         if (strlen($chr) > 1) {
             $chr = $this->convertEncoding($chr, 'UTF-32BE', 'UTF-8');
@@ -264,6 +252,22 @@ class Escaper implements EscaperInterface
 
         $hex = bin2hex($chr);
         $ord = hexdec($hex);
+
+        /**
+         * The following replaces characters undefined in HTML with the
+         * hex entity for the Unicode replacement character.
+         */
+        if (
+            ($ord <= 0x1f && $ord !== 0x09 && $ord !== 0x0a && $ord !== 0x0d)
+            || ($ord >= 0x7f && $ord <= 0x9f)
+        ) {
+            return '&#xFFFD;';
+        }
+
+        /**
+         * Check if the current character to escape has a name entity we should
+         * replace it with.
+         */
         if (isset(static::$htmlNamedEntityMap[$ord])) {
             return '&' . static::$htmlNamedEntityMap[$ord] . ';';
         }
