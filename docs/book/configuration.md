@@ -19,3 +19,9 @@ The default encoding is **utf-8**. Other supported encodings are:
 
 If an unsupported encoding is passed to `Laminas\Escaper\Escaper`, a
 `Laminas\Escaper\Exception\InvalidArgumentException` will be thrown.
+
+`escapeHtmlAttr()`, `escapeJs()` and `escapeCss()` convert the string to UTF-8 with
+the mbstring extension. mbstring cannot convert **big5-hkscs** and **macroman**, so
+for these two encodings those methods throw a
+`Laminas\Escaper\Exception\RuntimeException`; `escapeHtml()` and `escapeUrl()`
+work as usual.

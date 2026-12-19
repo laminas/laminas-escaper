@@ -8,12 +8,15 @@ use Exception;
 use Generator;
 use Laminas\Escaper\Escaper;
 use Laminas\Escaper\Exception\InvalidArgumentException;
+use Laminas\Escaper\Exception\RuntimeException;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use ValueError;
 
 use function chr;
 use function in_array;
+use function sprintf;
 
 final class EscaperTest extends TestCase
 {
@@ -455,5 +458,85 @@ final class EscaperTest extends TestCase
         $expect              = 'Caf&#xE9;';
         $escaper             = new Escaper('iso-8859-1');
         self::assertSame($expect, $escaper->escapeHtmlAttr($westernLatin1String));
+    }
+
+    /**
+     * Encoding names accepted by the constructor that mbstring knows under another name,
+     * with one non-ASCII character in that encoding and its Unicode code point.
+     *
+     * @return array<array-key, array{0: non-empty-string, 1: non-empty-string, 2: int}>
+     */
+    public static function encodingAliasProvider(): array
+    {
+        return [
+            '866'      => ['866', "\x80", 0x0410], // CYRILLIC CAPITAL LETTER A
+            'win-1251' => ['win-1251', "\xC0", 0x0410],
+            '1251'     => ['1251', "\xC0", 0x0410],
+            '1252'     => ['1252', "\x80", 0x20AC], // EURO SIGN
+            'koi8-ru'  => ['koi8-ru', "\xE1", 0x0410],
+            '950'      => ['950', "\xA4\x40", 0x4E00], // CJK UNIFIED IDEOGRAPH-4E00
+            '936'      => ['936', "\xD2\xBB", 0x4E00],
+            '932'      => ['932', "\x88\xEA", 0x4E00],
+        ];
+    }
+
+    /**
+     * @param non-empty-string $encoding
+     */
+    #[DataProvider('encodingAliasProvider')]
+    public function testEncodingAliasesWorkInEveryEscapeMethod(
+        string $encoding,
+        string $character,
+        int $codePoint,
+    ): void {
+        $escaper = new Escaper($encoding);
+
+        self::assertSame(sprintf('&#x%04X;', $codePoint), $escaper->escapeHtmlAttr($character));
+        self::assertSame(sprintf('\\u%04X', $codePoint), $escaper->escapeJs($character));
+        self::assertSame(sprintf('\\%X ', $codePoint), $escaper->escapeCss($character));
+    }
+
+    public function testEscapeHtmlKnowsTheEncodingName1251(): void
+    {
+        $escaper = new Escaper('1251');
+
+        self::assertSame("\xC0&lt;", $escaper->escapeHtml("\xC0<"));
+    }
+
+    /** @return array<string, array{0: non-empty-string, 1: 'escapeHtmlAttr'|'escapeJs'|'escapeCss'}> */
+    public static function encodingsMbstringCannotConvertProvider(): array
+    {
+        return [
+            'big5-hkscs escapeHtmlAttr' => ['big5-hkscs', 'escapeHtmlAttr'],
+            'big5-hkscs escapeJs'       => ['big5-hkscs', 'escapeJs'],
+            'big5-hkscs escapeCss'      => ['big5-hkscs', 'escapeCss'],
+            'macroman escapeHtmlAttr'   => ['macroman', 'escapeHtmlAttr'],
+            'macroman escapeJs'         => ['macroman', 'escapeJs'],
+            'macroman escapeCss'        => ['macroman', 'escapeCss'],
+        ];
+    }
+
+    /**
+     * @param non-empty-string $encoding
+     * @param 'escapeHtmlAttr'|'escapeJs'|'escapeCss' $method
+     */
+    #[DataProvider('encodingsMbstringCannotConvertProvider')]
+    public function testEncodingMbstringCannotConvertThrowsRuntimeException(string $encoding, string $method): void
+    {
+        $escaper = new Escaper($encoding);
+
+        try {
+            $escaper->$method('a b');
+        } catch (RuntimeException $e) {
+            self::assertMatchesRegularExpression(
+                '/^Encoding conversion with mbstring failed: .*"' . $encoding . '"/',
+                $e->getMessage(),
+            );
+            self::assertSame(0, $e->getCode());
+            self::assertInstanceOf(ValueError::class, $e->getPrevious());
+            return;
+        }
+
+        self::fail('Expected ' . RuntimeException::class);
     }
 }
