@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Laminas\Escaper;
 
+use ValueError;
+
 use function assert;
 use function bin2hex;
 use function ctype_digit;
@@ -132,6 +134,32 @@ class Escaper implements EscaperInterface
     ];
 
     /**
+     * Names from $supportedEncodings that mbstring, which converts strings for
+     * escapeHtmlAttr(), escapeJs() and escapeCss(), knows under another name.
+     * 'koi8-ru' maps to KOI8-U, as in the WHATWG Encoding Standard.
+     * mbstring has no equivalent for 'big5-hkscs' and 'macroman'.
+     *
+     * @link https://www.php.net/manual/en/function.htmlspecialchars.php
+     *       Charsets htmlspecialchars() supports, the source of $supportedEncodings
+     * @link https://www.php.net/manual/en/mbstring.supported-encodings.php
+     *       Encodings and aliases mbstring supports
+     * @link https://encoding.spec.whatwg.org/#names-and-labels
+     *       WHATWG Encoding Standard: 'koi8-ru' is a label of KOI8-U
+     *
+     * @var array<array-key, non-empty-string>
+     */
+    private const MBSTRING_ENCODING_NAMES = [
+        '866'      => 'CP866',
+        'win-1251' => 'Windows-1251',
+        '1251'     => 'Windows-1251',
+        '1252'     => 'Windows-1252',
+        'koi8-ru'  => 'KOI8-U',
+        '950'      => 'CP950',
+        '936'      => 'CP936',
+        '932'      => 'CP932',
+    ];
+
+    /**
      * Constructor: Single parameter allows setting of global encoding for use by
      * the current object.
      *
@@ -180,7 +208,12 @@ class Escaper implements EscaperInterface
     /** @inheritDoc */
     public function escapeHtml(string $string)
     {
-        return htmlspecialchars($string, $this->htmlSpecialCharsFlags, $this->encoding);
+        // htmlspecialchars() does not know '1251', which the constructor accepts; its
+        // charset table lists cp1251, Windows-1251 and win-1251:
+        // https://www.php.net/manual/en/function.htmlspecialchars.php
+        $encoding = $this->encoding === '1251' ? 'cp1251' : $this->encoding;
+
+        return htmlspecialchars($string, $this->htmlSpecialCharsFlags, $encoding);
     }
 
     /** @inheritDoc */
@@ -332,7 +365,7 @@ class Escaper implements EscaperInterface
         if ($this->getEncoding() === 'utf-8') {
             $result = $string;
         } else {
-            $result = $this->convertEncoding($string, 'UTF-8', $this->getEncoding());
+            $result = $this->convertEncoding($string, 'UTF-8', $this->getMbstringEncoding());
         }
 
         if (! $this->isUtf8($result)) {
@@ -348,6 +381,7 @@ class Escaper implements EscaperInterface
      * Converts a string from UTF-8 to the base encoding. The base encoding is set via this
      *
      * @param string $string
+     * @throws Exception\RuntimeException
      * @return string
      */
     protected function fromUtf8($string)
@@ -356,7 +390,19 @@ class Escaper implements EscaperInterface
             return $string;
         }
 
-        return $this->convertEncoding($string, $this->getEncoding(), 'UTF-8');
+        return $this->convertEncoding($string, $this->getMbstringEncoding(), 'UTF-8');
+    }
+
+    /**
+     * The name mbstring knows the current encoding by.
+     *
+     * @link https://www.php.net/manual/en/mbstring.supported-encodings.php
+     */
+    private function getMbstringEncoding(): string
+    {
+        $encoding = $this->getEncoding();
+
+        return self::MBSTRING_ENCODING_NAMES[$encoding] ?? $encoding;
     }
 
     /**
@@ -376,11 +422,23 @@ class Escaper implements EscaperInterface
      * @param string $string
      * @param string $to
      * @param array|string $from
+     * @throws Exception\RuntimeException
      * @return string
      */
     protected function convertEncoding($string, $to, $from)
     {
-        $result = mb_convert_encoding($string, $to, $from);
+        try {
+            $result = mb_convert_encoding($string, $to, $from);
+        } catch (ValueError $e) {
+            // Since PHP 8.0, mb_convert_encoding() throws a ValueError for an encoding
+            // name mbstring does not know (changelog of
+            // https://www.php.net/manual/en/function.mb-convert-encoding.php)
+            throw new Exception\RuntimeException(
+                'Encoding conversion with mbstring failed: ' . $e->getMessage(),
+                0,
+                $e
+            );
+        }
 
         if ($result === false) {
             return ''; // return non-fatal blank string on encoding errors from users
